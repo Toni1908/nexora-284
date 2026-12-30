@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="An editable personal fitness dashboard and workout tracker.">
+  <title>Fitness Dashboard · Personal Universe</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <div class="eyebrow">Personal Universe · Fitness</div>
+  <h1>Fitness dashboard</h1>
+  <p>Your training plan, progress and personal baseline — editable as your fitness journey changes.</p>
+</header>
+<main>
+  <section class="profile-section">
+    <div class="section-heading"><div><div class="eyebrow">Your baseline</div><h2>Fitness profile</h2></div><button id="toggleProfile" type="button">Edit profile</button></div>
+    <div class="stats" id="profileStats"></div>
+    <form id="profileEditor" class="editor-panel" hidden>
+      <div class="form-grid">
+        <label>Current weight (kg)<input id="profileWeight" type="number" min="1" max="500" step="0.1" required></label>
+        <label>Height (cm)<input id="profileHeight" type="number" min="50" max="250" step="0.1"></label>
+        <label>Target weight (kg) <span class="optional">optional</span><input id="profileTarget" type="number" min="1" max="500" step="0.1" placeholder="Not set"></label>
+        <label class="wide">Current goal<textarea id="profileGoal" rows="2" placeholder="What are you working towards?"></textarea></label>
+      </div>
+      <div class="editor-actions"><button class="primary" type="submit">Save profile</button><button type="button" id="cancelProfile">Cancel</button></div>
+      <p class="muted small">Your profile is saved in this browser. Update your weight whenever it changes; your workout history stays separate.</p>
+    </form>
+  </section>
+
+  <section class="tracker" aria-labelledby="trackerTitle">
+    <div class="tracker-top">
+      <div><div class="eyebrow">Consistency tracker</div><h2 id="trackerTitle">Workout heatmap</h2><p class="tracker-subtitle">Complete today's workout once. The matching calendar square updates automatically.</p></div>
+      <div class="tracker-count"><strong id="completedCount">0</strong><span>completed · last 12 weeks</span></div>
+    </div>
+    <div class="today-status">
+      <div><strong id="todayLabel">Today's workout</strong><p id="todayDescription">Loading today's status…</p></div>
+      <button id="todayComplete" class="primary" type="button">Mark complete</button>
+    </div>
+    <div class="heatmap-wrap"><div class="heatmap-months" id="heatmapMonths" aria-hidden="true"></div><div class="heatmap" id="heatmap" aria-label="Workout completion calendar for the last 12 weeks"></div><div class="heatmap-legend"><span>Not completed</span><i class="level-0"></i><i class="level-1"></i><span>Completed</span><i class="rest-key"></i><span>Rest day</span></div></div>
+    <p class="tracker-help">Select any past training-day square to correct its status. Sundays are planned rest days and are not counted.</p>
+  </section>
+
+  <section class="plan-section">
+    <div class="section-heading"><div><div class="eyebrow">Your routine</div><h2>Weekly training plan</h2></div><button id="togglePlanEditor" type="button">Edit workout plan</button></div>
+    <div id="planEditor" class="editor-panel" hidden>
+      <p class="muted">Choose a day, edit its focus and exercises, then save. You can change exercise names, sets, reps, instructions, form cues, add exercises or remove them. Changes stay saved in this browser.</p>
+      <label class="day-picker-label">Choose training day<select id="editDaySelect"></select></label>
+      <div class="form-grid">
+        <label>Scheduled weekday<select id="editWeekday"></select></label>
+        <label>Workout title<input id="editDayTitle" type="text" required></label>
+        <label class="wide">Focus<input id="editDayFocus" type="text"></label>
+        <label class="wide">Day note / safety note<textarea id="editDayNote" rows="2"></textarea></label>
+      </div>
+      <div class="editor-subheading"><h3>Exercises</h3><button id="addExercise" type="button">+ Add exercise</button></div>
+      <div id="exerciseEditorList" class="exercise-editor-list"></div>
+      <div class="editor-actions"><button id="saveWorkoutDay" class="primary" type="button">Save this day</button><button id="cancelWorkoutEdit" type="button">Close editor</button><button id="resetWorkoutPlan" class="danger-quiet" type="button">Restore original plan</button></div>
+      <p class="muted small">Your completion heatmap is kept when you edit the programme. A changed workout does not erase previous completed days.</p>
+    </div>
+    <div class="toolbar"><button id="expandAll" type="button">Expand all</button><button id="collapseAll" type="button">Collapse all</button><button id="printPage" type="button">Print / Save PDF</button></div>
+    <nav class="day-tabs" id="dayTabs" aria-label="Workout days" role="tablist"></nav>
+    <div id="workoutContent" aria-live="polite"></div>
+  </section>
+</main>
+<footer>
+  <p><strong>Training safety:</strong> This is a draft training plan, not a clinical assessment. Because your heels lift during squats and you have a history of ankle surgery, this version avoids deep squats and jumping. Arrange a physiotherapist assessment before adding loaded squats, jumps or running intervals. Do not force ankle range. Stop any movement that causes pain, dizziness or unusual symptoms.</p>
+  <p><strong>Data:</strong> Profile, workout edits and completion history are stored locally in this browser. They do not automatically sync to another device or browser. Export/backup and cloud sync can be added later if you want them.</p>
+</footer>
+<script src="workouts.js"></script>
+<script>
+(() => {
+  const clone = value => JSON.parse(JSON.stringify(value));
+  const BASE_PLAN = clone(window.FITNESS_PLAN);
+  const PLAN_KEY = 'personal-universe-fitness-plan-v2';
+  const PROFILE_KEY = 'personal-universe-fitness-profile-v2';
+  const COMPLETION_KEY = 'personal-universe-fitness-completions-v1';
+  const DEFAULT_PROFILE = { weight: 55.3, height: 160, target: '', goal: 'Build a lean, athletic physique with strength, stamina and calisthenics ability.' };
+  let plan = loadObject(PLAN_KEY, BASE_PLAN);
+  let profile = loadObject(PROFILE_KEY, DEFAULT_PROFILE);
+  let completed = new Set(loadArray(COMPLETION_KEY));
+  let activeDay = plan.days[0]?.id || '';
+  let editingDay = plan.days[0]?.id || '';
+  const $ = id => document.getElementById(id);
+  const dayNames = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+  const pad = n => String(n).padStart(2,'0');
+  const dateKey = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+  const today = new Date(); today.setHours(0,0,0,0);
+  const todayKey = dateKey(today);
+
+  function loadObject(key, fallback) { try { const v=JSON.parse(localStorage.getItem(key)); return v && typeof v==='object' ? v : clone(fallback); } catch { return clone(fallback); } }
+  function loadArray(key) { try { const v=JSON.parse(localStorage.getItem(key)); return Array.isArray(v) ? v : []; } catch { return []; } }
+  function savePlan() { localStorage.setItem(PLAN_KEY, JSON.stringify(plan)); }
+  function saveProfile() { localStorage.setItem(PROFILE_KEY, JSON.stringify(profile)); }
+  function saveCompletions() { localStorage.setItem(COMPLETION_KEY, JSON.stringify([...completed].sort())); }
+  function el(tag, className, text) { const node=document.createElement(tag); if(className) node.className=className; if(text!==undefined) node.textContent=text; return node; }
+
+  function renderProfile() {
+    const stats=$('profileStats'); stats.replaceChildren(); document.querySelector('.profile-goal')?.remove();
+    const items=[['Current weight',`${Number(profile.weight).toFixed(2).replace(/0+$/,'').replace(/\.$/,'')} kg`],['Height',profile.height ? `${profile.height} cm` : 'Not set'],['Target weight',profile.target ? `${profile.target} kg` : 'Not set']];
+    items.forEach(([label,value])=>{const box=el('div','stat');box.append(el('strong','',value),el('span','',label));stats.append(box);});
+    if(profile.goal){const goal=el('p','profile-goal',`Goal: ${profile.goal}`);stats.after(goal);} else {document.querySelector('.profile-goal')?.remove();}
+    $('profileWeight').value=profile.weight ?? ''; $('profileHeight').value=profile.height ?? ''; $('profileTarget').value=profile.target ?? ''; $('profileGoal').value=profile.goal ?? '';
+  }
+
+  function getDayForDate(date) { const name=dayNames[date.getDay()]; return plan.days.find(d=>d.day===name); }
+  function isTrainingDay(date) { const day=getDayForDate(date); return !!day && day.items.length>0; }
+  function setCompletion(key, shouldComplete) {
+    if(shouldComplete) completed.add(key); else completed.delete(key);
+    saveCompletions();
+    renderHeatmap();
+    renderTodayStatus();
+  }
+  function renderTodayStatus() {
+    const isRest=!isTrainingDay(today), done=completed.has(todayKey), day=getDayForDate(today);
+    $('todayLabel').textContent=isRest ? 'Today · Rest day' : `${day.day} — ${day.title}`;
+    $('todayDescription').textContent=isRest ? 'No workout is scheduled for today.' : done ? 'Completed — this is now recorded on the heatmap.' : 'Not completed yet. Mark it complete when you finish.';
+    const button=$('todayComplete'); button.disabled=isRest; button.textContent=isRest?'Rest day':done?'Undo completion':'Mark complete'; button.classList.toggle('is-complete',!isRest&&done);
+  }
+  function renderHeatmap() {
+    const grid=$('heatmap'), months=$('heatmapMonths'); grid.replaceChildren(); months.replaceChildren();
+    const start=new Date(today); start.setDate(start.getDate()-83); start.setDate(start.getDate()-start.getDay());
+    let count=0, lastMonth=-1; const labels=[];
+    for(let i=0;i<91;i++) {
+      const d=new Date(start); d.setDate(start.getDate()+i); if(d>today) break;
+      const key=dateKey(d), training=isTrainingDay(d), done=completed.has(key);
+      if(training&&done) count++;
+      const cell=el('button',`heat-cell ${done?'level-1':'level-0'}${!training?' rest-cell':''}`);
+      cell.type='button'; cell.disabled=!training; cell.title=`${key} · ${training?getDayForDate(d).title:'Rest day'} · ${done?'Completed':training?'Not completed':'Rest day'}`; cell.setAttribute('aria-label',cell.title);
+      if(training) cell.addEventListener('click',()=>setCompletion(key,!completed.has(key)));
+      grid.append(cell);
+      if(d.getMonth()!==lastMonth){labels.push({name:d.toLocaleString(undefined,{month:'short'}),week:Math.floor(i/7)});lastMonth=d.getMonth();}
+    }
+    labels.forEach(m=>{const span=el('span','',m.name);span.style.gridColumn=`${m.week+1} / span 2`;months.append(span);});
+    $('completedCount').textContent=count;
+  }
+
+  function renderPlan() {
+    const tabs=$('dayTabs'), content=$('workoutContent'); tabs.replaceChildren(); content.replaceChildren();
+    plan.days.forEach((day,index)=>{
+      const tab=el('button','day-tab',day.day);tab.type='button';tab.setAttribute('role','tab');tab.setAttribute('aria-selected',day.id===activeDay?'true':'false');tab.addEventListener('click',()=>{activeDay=day.id;renderPlan();});tabs.append(tab);
+      const panel=el('section',`day-panel${day.id===activeDay?' active':''}`);panel.id=`panel-${day.id}`;
+      const heading=el('div','day-heading');const titleWrap=el('div');titleWrap.append(el('h2','',`${day.day} — ${day.title}`),el('p','',day.focus||''));heading.append(titleWrap);panel.append(heading);
+      if(day.note) panel.append(el('div','note',day.note));
+      if(!day.items.length) panel.append(el('div','rest','Recovery day · No structured workout scheduled.'));
+      else {
+        const list=el('div','exercise-list');
+        day.items.forEach(id=>{const ex=plan.exercises[id];if(!ex)return;const card=document.createElement('details');card.className='exercise';card.open=true;const body=el('div');body.append(el('h3','',ex.name),el('div','prescription',ex.prescription||''),el('p','',ex.instructions||''),el('p','cue',`Form cue: ${ex.cue||'Move with control and stop if uncomfortable.'}`));card.append(body);list.append(card);});
+        panel.append(list);
+      }
+      content.append(panel);
+    });
+    if(!plan.days.some(d=>d.id===activeDay)) activeDay=plan.days[0]?.id||'';
+  }
+
+  function populateDayPicker() {
+    const select=$('editDaySelect');select.replaceChildren();
+    plan.days.forEach(day=>{const option=el('option','',`${day.day} — ${day.title}`);option.value=day.id;select.append(option);});
+    const weekday=$('editWeekday');weekday.replaceChildren();dayNames.slice(1).concat('Sunday').forEach(name=>{const option=el('option','',name);option.value=name;weekday.append(option);});
+    if(!plan.days.some(d=>d.id===editingDay)) editingDay=plan.days[0]?.id||'';
+    select.value=editingDay; loadDayEditor();
+  }
+  function loadDayEditor() {
+    const day=plan.days.find(d=>d.id===editingDay); if(!day)return;
+    $('editWeekday').value=day.day; $('editDayTitle').value=day.title||''; $('editDayFocus').value=day.focus||''; $('editDayNote').value=day.note||'';
+    const list=$('exerciseEditorList');list.replaceChildren();
+    day.items.forEach(id=>{const ex=plan.exercises[id];if(ex) list.append(makeExerciseEditor(ex));});
+  }
+  function makeExerciseEditor(ex) {
+    const card=el('fieldset','exercise-editor');card.dataset.exerciseId=ex.id;
+    const top=el('div','exercise-editor-top');top.append(el('strong','',ex.name||'New exercise'));
+    const remove=el('button','remove-exercise','Remove');remove.type='button';remove.addEventListener('click',()=>card.remove());top.append(remove);card.append(top);
+    const grid=el('div','form-grid');
+    const fields=[['name','Exercise name',ex.name,'text'],['prescription','Sets × reps / duration',ex.prescription,'text'],['instructions','How to perform it',ex.instructions,'textarea'],['cue','Form cue',ex.cue,'textarea']];
+    fields.forEach(([key,label,value,type])=>{const wrap=el('label',key==='instructions'||key==='cue'?'wide':'',label);let input;if(type==='textarea'){input=document.createElement('textarea');input.rows=2;}else{input=document.createElement('input');input.type='text';}input.dataset.field=key;input.value=value||'';wrap.append(input);grid.append(wrap);});
+    card.append(grid);return card;
+  }
+
+  $('toggleProfile').addEventListener('click',()=>{$('profileEditor').hidden=!$('profileEditor').hidden;$('toggleProfile').textContent=$('profileEditor').hidden?'Edit profile':'Close profile editor';});
+  $('cancelProfile').addEventListener('click',()=>{$('profileEditor').hidden=true;$('toggleProfile').textContent='Edit profile';renderProfile();});
+  $('profileEditor').addEventListener('submit',event=>{event.preventDefault();profile={weight:Number($('profileWeight').value),height:Number($('profileHeight').value)||'',target:Number($('profileTarget').value)||'',goal:$('profileGoal').value.trim()};saveProfile();renderProfile();$('profileEditor').hidden=true;$('toggleProfile').textContent='Edit profile';});
+  $('togglePlanEditor').addEventListener('click',()=>{const panel=$('planEditor');panel.hidden=!panel.hidden;$('togglePlanEditor').textContent=panel.hidden?'Edit workout plan':'Close plan editor';if(!panel.hidden)populateDayPicker();});
+  $('editDaySelect').addEventListener('change',event=>{editingDay=event.target.value;loadDayEditor();});
+  $('addExercise').addEventListener('click',()=>{const id=`custom-${Date.now()}`;const ex={id,name:'New exercise',prescription:'3 × 10',instructions:'Add the exercise instructions here.',cue:'Add a form cue here.'};$('exerciseEditorList').append(makeExerciseEditor(ex));});
+  $('saveWorkoutDay').addEventListener('click',()=>{
+    const day=plan.days.find(d=>d.id===editingDay);if(!day)return;
+    const title=$('editDayTitle').value.trim();if(!title){alert('Please enter a workout title.');return;}
+    const newWeekday=$('editWeekday').value;
+    if(newWeekday!==day.day){const other=plan.days.find(d=>d.id!==day.id&&d.day===newWeekday);if(other)other.day=day.day;day.day=newWeekday;}
+    day.title=title;day.focus=$('editDayFocus').value.trim();day.note=$('editDayNote').value.trim();
+    const ids=[];
+    [...$('exerciseEditorList').children].forEach(card=>{const id=card.dataset.exerciseId;const values={};card.querySelectorAll('[data-field]').forEach(input=>values[input.dataset.field]=input.value.trim());if(!values.name)return;const existing=plan.exercises[id]||{id};plan.exercises[id]={...existing,...values,id};ids.push(id);});
+    day.items=ids;savePlan();renderPlan();renderHeatmap();renderTodayStatus();populateDayPicker();alert('Workout day saved.');
+  });
+  $('cancelWorkoutEdit').addEventListener('click',()=>{$('planEditor').hidden=true;$('togglePlanEditor').textContent='Edit workout plan';});
+  $('resetWorkoutPlan').addEventListener('click',()=>{if(!confirm('Restore the original weekly programme? Your profile and workout completion history will remain unchanged.'))return;plan=clone(BASE_PLAN);savePlan();activeDay=plan.days[0].id;editingDay=activeDay;renderPlan();renderHeatmap();renderTodayStatus();populateDayPicker();});
+  $('todayComplete').addEventListener('click',()=>{if(!isTrainingDay(today))return;setCompletion(todayKey,!completed.has(todayKey));});
+  $('expandAll').addEventListener('click',()=>document.querySelectorAll('.day-panel.active details').forEach(d=>d.open=true));
+  $('collapseAll').addEventListener('click',()=>document.querySelectorAll('.day-panel.active details').forEach(d=>d.open=false));
+  $('printPage').addEventListener('click',()=>window.print());
+
+  renderProfile();renderPlan();renderHeatmap();renderTodayStatus();populateDayPicker();
+})();
+</script>
+</body>
+</html>
